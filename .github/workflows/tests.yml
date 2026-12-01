@@ -30,20 +30,16 @@ concurrency:
 jobs:
   unit_tests:
     name: Unit tests
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
-      - name: Setup Bazel
-        uses: bazel-contrib/setup-bazel@0.18.0
-        with:
-          bazelisk-cache: true
-          disk-cache: unit_tests
-          repository-cache: true
-          cache-save: ${{ github.ref == 'refs/heads/main' }}
-      - name: Run unit tests
-        run: bazel test --test_output=errors //tests/...
+    permissions:
+      contents: read
+      # Allows bazel.yml to prune replaced cache generations once it supports this.
+      actions: write
+    uses: eclipse-score/cicd-workflows/.github/workflows/bazel.yml@00b5acc27d2d569526998a8d90a65c9b47cc6b6d # bazel/v0.2.0
+    with:
+      test-targets: //tests/...
+      test-args: --test_output=errors
+      cache-key: unit_tests
+      timeout-minutes: 10
   integration_test:
     name: Integration test
     runs-on: ubuntu-24.04
