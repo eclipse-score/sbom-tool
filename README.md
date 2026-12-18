@@ -120,7 +120,7 @@ the qualification scope requires the JDK installation as well.
 | `component_license` | `None` | SPDX license expression for the root component; SCORE components without explicit license metadata default to `Apache-2.0`. |
 | `module_lockfiles` | `[]` | `MODULE.bazel.lock` files used to find versions and check downloaded metadata. C++ projects need `:MODULE.bazel.lock`; Rust projects should also pass `@score_crates//:MODULE.bazel.lock`. |
 | `auto_registry_cache` | `True` | Downloads registry metadata for archive checksums. Set to `False` to disable downloads; checksums need a supplied `registry_cache` in that case. |
-| `registry_cache` | `None` | Previously downloaded registry metadata for offline builds. Checked against the lockfile before use. Replaces automatic downloads; do not edit it by hand. |
+| `registry_cache` | `None` | Registry metadata from `sbom_registry_cache` or a previously downloaded offline cache. Checked against the lockfile before use. Replaces automatic downloads; do not edit it by hand. |
 | `python_lockfiles` | `[]` | One or more pip-compile lockfiles (`requirements.txt.lock`) used to add pinned PyPI packages, SHA-256 hashes, and license expressions from DASH. Packages that DASH cannot verify retain `NOASSERTION`; descriptions are not enriched yet and remain `Missing`. |
 | `auto_python_cache` | `True` | Generates Python package metadata from `python_lockfiles`; set to `False` to disable it. |
 | `java_files` | `[]` | Java or JAR files to inventory as file-level components. Each file gets its name, size, and SHA-256 checksum; this does not inventory the host Java runtime. |
@@ -293,7 +293,40 @@ and URL to the SBOM. Download errors or invalid metadata fail the build. If no S
 archive hash is available, it is omitted. This hash covers the downloaded
 archive, before any patches or build steps.
 
-For offline builds, download the metadata first:
+#### Authenticated registries
+
+The automatic Python downloader cannot use Bazel's `--credential_helper`.
+To use the same authentication as dependency downloads, add this to the
+root `MODULE.bazel`:
+
+```starlark
+sbom_registry_cache = use_repo_rule(
+    "@score_sbom//:registry.bzl",
+    "sbom_registry_cache",
+)
+sbom_registry_cache(
+    name = "sbom_registry",
+    module_lockfiles = ["//:MODULE.bazel.lock"],
+)
+```
+
+Pass the cache and the same lockfiles to `sbom()` in `BUILD.bazel`:
+
+```starlark
+sbom(
+    name = "my_sbom",
+    targets = ["//my/app:binary"],
+    module_lockfiles = [":MODULE.bazel.lock"],
+    registry_cache = "@sbom_registry//:registry_metadata.json",
+)
+```
+
+The rule verifies each `source.json` against its lockfile hash, skips
+`"not found"` entries and rejects conflicting hashes across lockfiles.
+
+#### Offline builds
+
+For public registries, download the metadata first:
 
 ```bash
 bazel run @score_sbom//scripts:generate_registry_metadata_cache_bin -- \
@@ -379,6 +412,9 @@ bazel test //...
 
 # From examples/dummy_project/ — registry checksum test (needs network)
 bazel test //:registry_smoke_test
+
+# From sbom-tool/ — local authenticated registry (POSIX, Bazel, network)
+python3 tests/test_registry_auth_integration.py -v
 ```
 
 Sbom was also tested by external tool
