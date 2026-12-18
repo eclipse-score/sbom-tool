@@ -40,6 +40,20 @@ jobs:
       test-args: --test_output=errors
       cache-key: unit_tests
       timeout-minutes: 10
+  registry_auth:
+    name: Registry authentication
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+      - name: Setup Bazel
+        uses: bazel-contrib/setup-bazel@0.18.0
+        with:
+          bazelisk-cache: true
+          cache-save: ${{ github.ref == 'refs/heads/main' }}
+      - name: Test registry authentication and checksums
+        run: python3 tests/test_registry_auth_integration.py -v
   integration_test:
     name: Integration test
     runs-on: ubuntu-24.04

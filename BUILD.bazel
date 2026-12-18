@@ -19,12 +19,14 @@
 # Public API:
 #   - load("@score_sbom//:defs.bzl", "sbom")
 #   - use_extension("@score_sbom//:extensions.bzl", "sbom_metadata")
+#   - use_repo_rule("@score_sbom//:registry.bzl", "sbom_registry_cache")
 
 package(default_visibility = ["//visibility:public"])
 
 exports_files([
     "defs.bzl",
     "extensions.bzl",
+    "registry.bzl",
     "cpp_metadata.json",
     "crates_metadata.json",
     "BUILD.bazel",
@@ -45,6 +47,7 @@ filegroup(
     srcs = [
         "defs.bzl",
         "extensions.bzl",
+        "registry.bzl",
         "//internal:bzl_files",
     ],
 )

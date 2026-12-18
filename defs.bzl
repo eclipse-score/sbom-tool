@@ -94,7 +94,8 @@ def sbom(
         auto_python_cache: Run Python metadata collection when python_lockfiles are provided
         auto_crates_cache: Collect crate metadata when manifests or lockfiles are available
         registry_cache: Previously downloaded registry metadata for offline builds
-        auto_registry_cache: Download registry metadata to read archive checksums
+        auto_registry_cache: Download metadata with Bazel for the root lockfile alone,
+            or with Python for other lockfile lists.
         output_formats: List of formats to generate ("spdx", "cyclonedx")
         output_dir: Optional destination for `bazel run :<name>_export`.
             Relative paths are resolved from the consumer's workspace root.
@@ -153,6 +154,14 @@ def sbom(
             if p not in all_exclude_patterns:
                 all_exclude_patterns.append(p)
 
+    # Only reference the repository when needed: even an unused label attribute
+    # would trigger downloads for offline builds.
+    root_cache = None
+    if (auto_registry_cache == True and registry_cache == None and
+        type(module_lockfiles) in ("list", "tuple") and len(module_lockfiles) == 1 and
+        native.package_relative_label(module_lockfiles[0]) == Label("@@//:MODULE.bazel.lock")):
+        root_cache = Label("@sbom_root_registry//:registry_metadata.json")
+
     sbom_rule(
         name = name,
         targets = targets,
@@ -169,6 +178,7 @@ def sbom(
         auto_python_cache = auto_python_cache,
         auto_crates_cache = auto_crates_cache,
         registry_cache = registry_cache,
+        root_registry_cache = root_cache,
         auto_registry_cache = auto_registry_cache,
         output_formats = output_formats,
         producer_name = producer_name,
