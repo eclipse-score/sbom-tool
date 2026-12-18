@@ -26,11 +26,14 @@ def _sbom_registry_cache_impl(repository_ctx):
     sources = {}
     for lockfile in lockfiles:
         lock = json.decode(repository_ctx.read(lockfile))
-        if type(lock) != "dict" or type(lock.get("registryFileHashes", {})) != "dict":
+        if type(lock) != "dict" or type(lock.get("registryFileHashes")) != "dict":
             fail("Registry lockfile must contain a registryFileHashes object: %s" % lockfile)
-        for url, digest in lock.get("registryFileHashes", {}).items():
+        for url, digest in lock["registryFileHashes"].items():
             if digest == "not found" or not _is_registry_source(url):
                 continue
+            authority = url.partition("://")[2].partition("/")[0]
+            if "@" in authority:
+                fail("Registry URLs must not contain credentials; use --credential_helper instead")
             if not _is_sha256(digest):
                 fail("Invalid registry metadata SHA-256 in %s" % lockfile)
             if url in sources and sources[url] != digest:

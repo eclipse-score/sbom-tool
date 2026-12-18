@@ -310,6 +310,10 @@ sbom_registry_cache(
 )
 ```
 
+The rule reads the lockfiles already on disk. If any are missing or stale,
+generate or update them in a separate Bazel invocation before building the
+SBOM. Use `--credential_helper` rather than embedding credentials in registry URLs.
+
 Pass the cache and the same lockfiles to `sbom()` in `BUILD.bazel`:
 
 ```starlark
@@ -498,6 +502,7 @@ Every pull request runs:
 |---|---|---|
 | `tests.yml` | `unit_tests` | `bazel test //tests/...` |
 | `tests.yml` | `integration_test` | `bazel test //...` in `examples/dummy_project` — builds the example and checks its SBOM |
+| `tests.yml` | `registry_auth` | `python3 tests/test_registry_auth_integration.py -v` — checks registry authentication and archive checksums |
 | `format.yml` | `formatting-check` | `//tools:format.check` (`ruff format`, buildifier, yamlfmt) via `eclipse-score/cicd-workflows` |
 | `copyright.yml` | `copyright-check` | `//tools:copyright-check` via `eclipse-score/cicd-workflows` |
 | `bzlmod-lock.yml` | `bzlmod-lock` | `bazel mod tidy` + `bazel mod deps --lockfile_mode=error` via `eclipse-score/cicd-workflows` |

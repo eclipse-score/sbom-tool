@@ -176,6 +176,7 @@ class TestAuthenticatedRegistry(unittest.TestCase):
             self.assertRegex(log, error)
         else:
             self.assertEqual(result.returncode, 0, log)
+        return log
 
     def test_authenticated_offline_and_public_sboms(self):
         self.write("MODULE.bazel", CONSUMER + DEPENDENCY)
@@ -200,6 +201,24 @@ class TestAuthenticatedRegistry(unittest.TestCase):
         self.build("//:public", dependency=True)
         self.assertIn((SOURCE, False), self.requests)
         self.assert_archive_checksum("public")
+
+    def test_rejects_url_credentials_before_download(self):
+        url = self.url.replace("://", "://fixture-user:fixture-password@")
+        digest = hashlib.sha256(self.files[SOURCE]).hexdigest()
+        self.write_lock("extra.lock", {url: digest})
+        log = self.build("//:cache", error="--credential_helper")
+        self.assertNotIn("fixture-user", log)
+        self.assertNotIn("fixture-password", log)
+        self.assertFalse(any(path == SOURCE for path, _ in self.requests))
+
+    def test_missing_registry_hashes(self):
+        self.write("extra.lock", "{}")
+        self.build("//:cache", error="must contain a registryFileHashes object")
+
+    def test_empty_registry_hashes(self):
+        self.write_lock("extra.lock", {})
+        self.build("//:cache")
+        self.assertIn((SOURCE, True), self.requests)
 
     def test_missing_credentials(self):
         self.credential = None
