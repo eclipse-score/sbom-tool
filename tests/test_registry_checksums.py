@@ -234,6 +234,26 @@ class TestRegistryChecksums(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "does not match"):
                 generate_cache([self.lock])
 
+    def test_private_registry_hint_for_possible_auth_errors(self):
+        output = self.directory / "cache.json"
+        for code in (401, 403, 404, 500):
+            error = urllib.error.HTTPError(self.URL, code, "failed", {}, None)
+            with (
+                self.subTest(code=code),
+                patch("sys.argv", ["cache", str(output), "--module-lock", self.lock]),
+                patch("urllib.request.urlopen", side_effect=error),
+                patch("sys.stderr", new_callable=io.StringIO) as stderr,
+            ):
+                self.assertEqual(cache_main(), 1)
+                message = stderr.getvalue()
+                self.assertIn(f"HTTP Error {code}", message)
+                if code == 500:
+                    self.assertNotIn("sbom_registry_cache", message)
+                else:
+                    self.assertIn("//:MODULE.bazel.lock", message)
+                    self.assertIn("sbom_registry_cache", message)
+                    self.assertIn("registry_cache=", message)
+
     def test_download_failure_does_not_write_successful_cache(self):
         output = self.directory / "cache.json"
         with (

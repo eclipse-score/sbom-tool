@@ -1,0 +1,49 @@
+# *******************************************************************************
+# Copyright (c) 2026 Contributors to the Eclipse Foundation
+#
+# See the NOTICE file(s) distributed with this work for additional
+# information regarding copyright ownership.
+#
+# This program and the accompanying materials are made available under the
+# terms of the Apache License Version 2.0 which is available at
+# https://www.apache.org/licenses/LICENSE-2.0
+#
+# SPDX-License-Identifier: Apache-2.0
+# *******************************************************************************
+
+load("@score_sbom//:defs.bzl", "sbom")
+
+filegroup(
+    name = "dependency",
+    srcs = ["@auth_fixture//:library"],
+)
+
+genrule(
+    name = "cache",
+    srcs = ["@registry//:registry_metadata.json"],
+    outs = ["verified.json"],
+    cmd = "cp $< $@",
+)
+
+sbom(
+    name = "authenticated",
+    auto_crates_cache = False,
+    module_lockfiles = [":registry.lock"],
+    registry_cache = "@registry//:registry_metadata.json",
+    targets = [":dependency"],
+)
+
+sbom(
+    name = "offline",
+    auto_crates_cache = False,
+    module_lockfiles = [":registry.lock"],
+    registry_cache = ":offline.json",
+    targets = [":dependency"],
+)
+
+sbom(
+    name = "public",
+    auto_crates_cache = False,
+    module_lockfiles = [":registry.lock"],
+    targets = [":dependency"],
+)

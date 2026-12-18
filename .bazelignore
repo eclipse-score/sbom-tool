@@ -1,2 +1,3 @@
 # Separate Bazel module - must be built from its own directory.
 examples/dummy_project
+tests/fixtures/registry_auth

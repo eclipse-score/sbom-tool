@@ -16,6 +16,14 @@ module(name = "score_sbom")
 bazel_dep(name = "rules_python", version = "1.5.1")
 bazel_dep(name = "rules_nodejs", version = "6.5.2")
 
+# @@// refers to the consuming workspace, not score_sbom.
+registry_cache = use_repo_rule("//:registry.bzl", "sbom_registry_cache")
+
+registry_cache(
+    name = "sbom_root_registry",
+    module_lockfiles = ["@@//:MODULE.bazel.lock"],
+)
+
 PYTHON_VERSION = "3.12"
 
 python = use_extension("@rules_python//python/extensions:python.bzl", "python")

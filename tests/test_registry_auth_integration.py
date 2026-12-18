@@ -20,7 +20,6 @@ import json
 import secrets
 import shutil
 import subprocess
-import sys
 import tempfile
 import threading
 import unittest
@@ -29,34 +28,8 @@ from pathlib import Path
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-MODULE = 'module(name = "auth_fixture", version = "1.0.0")\n'
+FIXTURES = ROOT / "tests/fixtures/registry_auth"
 SOURCE = "/modules/auth_fixture/1.0.0/source.json"
-CONSUMER = f"""\
-module(name = "consumer", version = "1.0.0")
-bazel_dep(name = "score_sbom", version = "0.0.1")
-local_path_override(module_name = "score_sbom", path = {json.dumps(str(ROOT))})
-cache = use_repo_rule("@score_sbom//:registry.bzl", "sbom_registry_cache")
-cache(name = "registry", module_lockfiles = ["//:registry.lock", "//:extra.lock"])
-"""
-DEPENDENCY = """\
-bazel_dep(name = "auth_fixture", version = "1.0.0")
-ext = use_extension("@score_sbom//:extensions.bzl", "sbom_metadata")
-ext.license(name = "auth_fixture", license = "Apache-2.0")
-use_repo(ext, "sbom_metadata")
-"""
-BUILD = """\
-load("@score_sbom//:defs.bzl", "sbom")
-filegroup(name = "dependency", srcs = ["@auth_fixture//:library"])
-genrule(name = "cache", srcs = ["@registry//:registry_metadata.json"],
-        outs = ["verified.json"], cmd = "cp $< $@")
-
-sbom(name = "authenticated", targets = [":dependency"], auto_crates_cache = False,
-     module_lockfiles = [":registry.lock"], registry_cache = "@registry//:registry_metadata.json")
-sbom(name = "offline", targets = [":dependency"], auto_crates_cache = False,
-     module_lockfiles = [":registry.lock"], registry_cache = ":offline.json")
-sbom(name = "public", targets = [":dependency"], auto_crates_cache = False,
-     module_lockfiles = [":registry.lock"])
-"""
 
 
 class TestAuthenticatedRegistry(unittest.TestCase):
@@ -65,7 +38,8 @@ class TestAuthenticatedRegistry(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.workspace = self.root / "consumer"
-        self.workspace.mkdir()
+        (self.root / "score_sbom").symlink_to(ROOT, target_is_directory=True)
+        shutil.copytree(FIXTURES / "cache_only", self.workspace)
         shutil.copy(ROOT / ".bazelversion", self.workspace)
         self.authorization = "Bearer " + secrets.token_hex(16)
         self.credential = self.authorization
@@ -75,13 +49,10 @@ class TestAuthenticatedRegistry(unittest.TestCase):
         self.url = self.registry + SOURCE
 
         archive = io.BytesIO()
+        dependency = FIXTURES / "dependency"
         with ZipFile(archive, "w") as package:
-            package.writestr("MODULE.bazel", MODULE)
-            package.writestr("payload.txt", "Synthetic dependency")
-            package.writestr(
-                "BUILD.bazel",
-                'filegroup(name = "library", srcs = ["payload.txt"], visibility = ["//visibility:public"])',
-            )
+            for path in sorted(dependency.iterdir()):
+                package.write(path, path.name)
         digest = hashlib.sha256(archive.getvalue()).digest()
         self.archive_sha = digest.hex()
         self.source = json.dumps(
@@ -91,8 +62,10 @@ class TestAuthenticatedRegistry(unittest.TestCase):
             }
         )
         self.files = {
-            "/bazel_registry.json": b"{}",
-            "/modules/auth_fixture/1.0.0/MODULE.bazel": MODULE.encode(),
+            "/bazel_registry.json": (FIXTURES / "bazel_registry.json").read_bytes(),
+            "/modules/auth_fixture/1.0.0/MODULE.bazel": (
+                dependency / "MODULE.bazel"
+            ).read_bytes(),
             "/fixture.zip": archive.getvalue(),
             SOURCE: self.source.encode(),
         }
@@ -100,12 +73,6 @@ class TestAuthenticatedRegistry(unittest.TestCase):
         self.write_lock("registry.lock", {self.url: digest_hex})
         missing = self.registry + "/modules/missing/1.0.0/source.json"
         self.write_lock("extra.lock", {self.url: digest_hex, missing: "not found"})
-        # Failure cases fetch only the cache, not the private dependency.
-        self.write("MODULE.bazel", CONSUMER)
-        self.write(
-            "BUILD.bazel",
-            'filegroup(name = "cache", srcs = ["@registry//:registry_metadata.json"])',
-        )
 
     def start_registry(self):
         class Handler(BaseHTTPRequestHandler):
@@ -144,12 +111,8 @@ class TestAuthenticatedRegistry(unittest.TestCase):
                 [f"--registry={self.registry}", "--registry=https://bcr.bazel.build"]
             )
         if self.credential:
-            response = {"headers": {"Authorization": [self.credential]}}
-            helper.write_text(
-                f"#!{sys.executable}\nimport json, sys\njson.load(sys.stdin)\n"
-                f"json.dump({response!r}, sys.stdout)\n",
-                encoding="utf-8",
-            )
+            shutil.copyfile(FIXTURES / "credential_helper.py", helper)
+            (self.root / "credential").write_text(self.credential, encoding="utf-8")
             helper.chmod(0o700)
             options.append(f"--credential_helper=127.0.0.1={helper}")
         result = subprocess.run(
@@ -178,9 +141,37 @@ class TestAuthenticatedRegistry(unittest.TestCase):
             self.assertEqual(result.returncode, 0, log)
         return log
 
+    def test_root_lockfile_uses_bazel_without_cache_setup(self):
+        shutil.copytree(FIXTURES / "automatic", self.workspace, dirs_exist_ok=True)
+        # Let Bazel populate the consumer's real lockfile first.
+        self.build("//:dependency", dependency=True)
+        # Bazel can re-fetch SOURCE for dependency resolution. Only the SBOM
+        # downloader would request this extra entry from the on-disk lockfile.
+        lock_path = self.workspace / "MODULE.bazel.lock"
+        original = lock_path.read_text(encoding="utf-8")
+        lock = json.loads(original)
+        unused = "/modules/unused/1.0.0/source.json"
+        lock["registryFileHashes"][self.registry + unused] = "a" * 64
+        self.write("MODULE.bazel.lock", json.dumps(lock))
+        self.build("//:disabled", "--lockfile_mode=off", dependency=True)
+        self.assertFalse(any(path == unused for path, _ in self.requests))
+
+        self.write("MODULE.bazel.lock", original)
+        self.requests.clear()
+        self.build("//:automatic", dependency=True)
+        self.assertIn((SOURCE, True), self.requests)
+        self.assertNotIn((SOURCE, False), self.requests)
+        self.assert_archive_checksum("automatic")
+        cache = self.read_output("automatic_registry_metadata.json")
+        self.assertEqual(cache[self.url], self.source)
+
+        # A supplied cache must win even if the automatic cache is available.
+        del cache[self.url]
+        self.write("offline.json", json.dumps(cache))
+        self.build("//:supplied", dependency=True, error="missing selected source")
+
     def test_authenticated_offline_and_public_sboms(self):
-        self.write("MODULE.bazel", CONSUMER + DEPENDENCY)
-        self.write("BUILD.bazel", BUILD)
+        shutil.copytree(FIXTURES / "explicit", self.workspace, dirs_exist_ok=True)
         self.write("offline.json", json.dumps({self.url: self.source}))
         self.build("//:offline", dependency=True)
         self.assertIn((SOURCE, True), self.requests)

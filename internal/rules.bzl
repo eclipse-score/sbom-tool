@@ -150,7 +150,10 @@ def _sbom_impl(ctx):
     # Download registry metadata separately. The generator checks it against
     # the lockfile before reading the archive hashes.
     registry_cache = ctx.file.registry_cache
-    if not registry_cache and ctx.files.module_lockfiles and ctx.attr.auto_registry_cache:
+    if ctx.file.root_registry_cache:
+        registry_cache = ctx.actions.declare_file(ctx.attr.name + "_registry_metadata.json")
+        ctx.actions.symlink(output = registry_cache, target_file = ctx.file.root_registry_cache)
+    elif not registry_cache and ctx.files.module_lockfiles and ctx.attr.auto_registry_cache:
         registry_cache = ctx.actions.declare_file(ctx.attr.name + "_registry_metadata.json")
         registry_args = ctx.actions.args()
         registry_args.add(registry_cache)
@@ -376,6 +379,7 @@ sbom_rule = rule(
             allow_files = True,
             doc = "MODULE.bazel.lock files for crate metadata extraction (e.g., from score_crates and workspace)",
         ),
+        "root_registry_cache": attr.label(allow_single_file = [".json"]),
         "registry_cache": attr.label(
             allow_single_file = [".json"],
             doc = "Downloaded source.json files, stored as URL-to-text JSON entries",

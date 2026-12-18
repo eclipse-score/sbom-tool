@@ -38,9 +38,19 @@ def generate_cache(lockfiles: list[str]) -> dict[str, str]:
                 source_text = response.read().decode("utf-8")
             archive_metadata(source_text, sources[url])
         except (OSError, ValueError, urllib.error.URLError) as exc:
-            raise ValueError(
-                redact_credentials(f"Cannot verify registry metadata {url}: {exc}")
-            ) from None
+            message = redact_credentials(
+                f"Cannot verify registry metadata {url}: {exc}"
+            )
+            if isinstance(exc, urllib.error.HTTPError) and exc.code in (401, 403, 404):
+                message += (
+                    "\nHint: This Python downloader cannot use Bazel credential helpers. "
+                    "sbom() uses them automatically for //:MODULE.bazel.lock alone. "
+                    "For multiple or custom lockfiles that require authentication, "
+                    "configure sbom_registry_cache in MODULE.bazel and pass its output "
+                    "to sbom(registry_cache=...)."
+                    "\nSee https://github.com/eclipse-score/sbom-tool#authenticated-registries"
+                )
+            raise ValueError(message) from None
         return url, source_text
 
     with ThreadPoolExecutor(max_workers=8) as pool:
